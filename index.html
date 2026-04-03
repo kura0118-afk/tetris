@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>Tetris Retro Pro</title>
+    
+    <!-- アプリ化用メタタグ -->
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="theme-color" content="#020202">
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;900&display=swap');
+        
+        :root {
+            --bg-dark: #020202;
+        }
+
+        body {
+            background-color: var(--bg-dark);
+            color: white;
+            font-family: 'Orbitron', sans-serif;
+            margin: 0;
+            overflow: hidden;
+            position: fixed;
+            width: 100%;
+            height: 100dvh; /* 動的ビューポート高さ */
+            touch-action: none;
+            display: flex;
+            flex-direction: column;
+        }
+
+        /* セーフエリア：iPhone 17のノッチとホームバーを考慮 */
+        .safe-padding-top { padding-top: env(safe-area-inset-top, 20px); }
+        .safe-padding-bottom { padding-bottom: calc(env(safe-area-inset-bottom, 20px) + 20px); }
+
+        canvas {
+            image-rendering: pixelated;
+            background-color: #050505;
+            border: 2px solid rgba(255, 255, 255, 0.2);
+            border-radius: 8px;
+            box-shadow: 0 0 40px rgba(0, 0, 0, 0.8);
+            /* 画面中央のボタンを圧迫しないよう、最大高さを自動制限 */
+            max-height: 45dvh;
+            width: auto;
+            object-fit: contain;
+        }
+
+        .crt-scanline {
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.1) 50%),
+                        linear-gradient(90deg, rgba(255, 0, 0, 0.02), rgba(0, 255, 0, 0.01), rgba(0, 0, 255, 0.02));
+            background-size: 100% 3px, 3px 100%;
+            pointer-events: none;
+            z-index: 100;
+            opacity: 0.3;
+        }
+
+        .btn-retro {
+            transition: transform 0.05s, background-color 0.1s;
+            box-shadow: 0 4px 0 rgba(0,0,0,0.6);
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+        .btn-retro:active {
+            transform: translateY(2px);
+            box-shadow: 0 1px 0 rgba(0,0,0,0.6);
+            filter: brightness(1.3);
+        }
+    </style>
+</head>
+<body class="safe-padding-top">
+
+    <div class="crt-scanline"></div>
+
+    <!-- 1. スコア表示 (最上部) -->
+    <div class="w-full max-w-[400px] mx-auto flex justify-between items-end px-4 py-2 border-b border-white/10 shrink-0">
+        <div class="flex flex-col">
+            <span class="text-[8px] text-yellow-500 uppercase font-bold">Hi-Score</span>
+            <span id="high-score" class="text-base font-bold leading-none">0</span>
+        </div>
+        <div class="text-center">
+            <span class="text-[8px] text-blue-400 uppercase tracking-widest font-bold">Score</span>
+            <p id="score" class="text-3xl font-black leading-none">0</p>
+        </div>
+        <div class="flex flex-col items-end">
+            <span class="text-[8px] text-purple-400 uppercase font-bold">Level</span>
+            <span id="level" class="text-lg font-bold leading-none">1</span>
+        </div>
+    </div>
+
+    <!-- 2. ゲームメイン画面 (中央：iPhone/Mac対応) -->
+    <div class="relative flex-grow flex flex-col items-center justify-center w-full min-h-0 py-2">
+        
+        <div class="flex items-center gap-4 relative">
+             <!-- モバイル用サイドパネル（HOLD） -->
+             <div class="absolute -left-12 top-0 text-center sm:-left-20">
+                <span class="text-[7px] text-slate-500 block uppercase font-bold mb-1">Hold</span>
+                <canvas id="hold" width="60" height="60" class="w-9 h-9 border-none opacity-80 bg-white/5 rounded"></canvas>
+             </div>
+
+             <canvas id="tetris" width="250" height="500"></canvas>
+
+             <!-- モバイル用サイドパネル（NEXT） -->
+             <div class="absolute -right-12 top-0 text-center sm:-right-20">
+                <span class="text-[7px] text-purple-400 block uppercase font-bold mb-1">Next</span>
+                <canvas id="next" width="60" height="60" class="w-9 h-9 border-none opacity-80 bg-white/5 rounded"></canvas>
+             </div>
+        </div>
+
+        <!-- オーバーレイ：スタート/ゲームオーバー -->
+        <div id="overlay" class="absolute inset-0 bg-black/95 flex flex-col items-center justify-center z-50 text-center p-6 transition-opacity duration-300">
+            <div id="start-screen">
+                <h1 class="text-4xl font-black italic tracking-tighter mb-1">ELITE RETRO</h1>
+                <p class="text-[9px] text-blue-400 mb-8 tracking-[0.5em] font-bold">PRO EDITION</p>
+                <button onpointerdown="startGame()" class="bg-blue-600 text-white px-16 py-6 rounded-2xl font-bold text-2xl btn-retro shadow-[0_10px_0_#1e40af]">START</button>
+                <p id="bgm-status" class="text-[8px] text-slate-500 uppercase mt-8 opacity-50 italic">BGM: Neon Grid Overdrive Ready</p>
+            </div>
+            <div id="gameover-screen" class="hidden w-full">
+                <h2 class="text-3xl font-black text-red-500 italic mb-4">GAME OVER</h2>
+                <div class="bg-white/5 p-4 rounded-xl mb-6 border border-white/10 mx-auto max-w-[280px]">
+                    <p class="text-[10px] text-blue-400 mb-1 uppercase font-bold">Retro Fortune</p>
+                    <p id="ai-fortune" class="text-xs font-bold leading-tight text-slate-200">PIKO PIKO...</p>
+                </div>
+                <button onpointerdown="startGame()" class="w-full max-w-[280px] bg-blue-600 py-4 rounded-2xl font-bold text-lg btn-retro">TRY AGAIN</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 3. コントローラー (下部：iPhoneのホームバーを完全に回避) -->
+    <div class="w-full max-w-[440px] mx-auto px-4 safe-padding-bottom shrink-0 mb-4">
+        <div class="grid grid-cols-4 gap-3">
+            <!-- 特殊操作列 -->
+            <button onpointerdown="handleHold()" class="col-span-2 bg-purple-600/30 border-2 border-purple-500/40 rounded-2xl h-14 flex items-center justify-center btn-retro active:bg-purple-600/60">
+                <span class="text-xs font-bold mr-2 uppercase">Hold</span>
+                <svg width="20" height="20" fill="white" viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>
+            </button>
+            <button onpointerdown="handleRotate()" class="col-span-2 bg-blue-600/30 border-2 border-blue-500/40 rounded-2xl h-14 flex items-center justify-center btn-retro active:bg-blue-600/60">
+                <span class="text-xs font-bold mr-2 uppercase">Rotate</span>
+                <svg width="20" height="20" fill="none" stroke="white" stroke-width="3" viewBox="0 0 24 24"><path d="M23 4v6h-6M1 20v-6h6M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg>
+            </button>
+            
+            <!-- 移動操作列 -->
+            <button onpointerdown="handleMove(-1)" class="bg-white/10 border-2 border-white/20 rounded-2xl h-16 flex items-center justify-center btn-retro">
+                <svg width="32" height="32" fill="white" viewBox="0 0 24 24"><path d="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></svg>
+            </button>
+            <button onpointerdown="handleDrop()" class="bg-white/10 border-2 border-white/20 rounded-2xl h-16 flex items-center justify-center btn-retro">
+                <svg width="32" height="32" fill="white" viewBox="0 0 24 24"><path d="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z"/></svg>
+            </button>
+            <button onpointerdown="handleMove(1)" class="bg-white/10 border-2 border-white/20 rounded-2xl h-16 flex items-center justify-center btn-retro">
+                <svg width="32" height="32" fill="white" viewBox="0 0 24 24"><path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg>
+            </button>
+            <button onpointerdown="handleHardDrop()" class="bg-red-600/30 border-2 border-red-500/50 rounded-2xl h-16 flex flex-col items-center justify-center btn-retro active:bg-red-600/60">
+                <svg width="24" height="24" fill="white" viewBox="0 0 24 24"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+                <span class="text-[8px] font-bold uppercase">Drop</span>
+            </button>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('tetris');
+        const context = canvas.getContext('2d');
+        const nextCanvas = document.getElementById('next');
+        const holdCanvas = document.getElementById('hold');
+
+        const GRID = 25;
+        const COLORS = [null, '#FF3131', '#39FF14', '#1F51FF', '#FFFF33', '#BC13FE', '#0FF0FC', '#FFAC1C'];
+        const SHAPES = {
+            I: [[0,0,0,0],[1,1,1,1],[0,0,0,0],[0,0,0,0]],
+            L: [[0,0,1],[1,1,1],[0,0,0]],
+            J: [[1,0,0],[1,1,1],[0,0,0]],
+            O: [[1,1],[1,1]],
+            Z: [[1,1,0],[0,1,1],[0,0,0]],
+            S: [[0,1,1],[1,1,0],[0,0,0]],
+            T: [[0,1,0],[1,1,1],[0,0,0]],
+        };
+
+        let arena = Array.from({length: 20}, () => Array(10).fill(0));
+        let player = { pos: {x: 0, y: 0}, matrix: null, type: null, next: null, hold: null, canHold: true };
+        let score = 0, level = 1, highScore = localStorage.getItem('retro-tetris-hi') || 0;
+        let gameState = 'START';
+        let dropCounter = 0, lastTime = 0;
+        const apiKey = ""; 
+
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const bgm = new Audio('bgm.mp3');
+        bgm.loop = true;
+        
+        bgm.addEventListener('error', () => { document.getElementById('bgm-status').innerText = "bgm.mp3 not found. Check filename."; });
+
+        function playSound(type) {
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            const now = audioCtx.currentTime;
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = 'square';
+            if (type === 'move') { osc.frequency.setValueAtTime(180, now); osc.start(); osc.stop(now + 0.04); gain.gain.setValueAtTime(0.04, now); }
+            if (type === 'rotate') { osc.frequency.setValueAtTime(450, now); osc.start(); osc.stop(now + 0.06); gain.gain.setValueAtTime(0.04, now); }
+            if (type === 'clear') { 
+                [523, 783, 1046].forEach((f, i) => {
+                    const o = audioCtx.createOscillator(); o.type='square'; o.frequency.setValueAtTime(f, now+i*0.06); 
+                    const g = audioCtx.createGain(); g.gain.setValueAtTime(0.04, now+i*0.06);
+                    o.connect(g); g.connect(audioCtx.destination); o.start(now+i*0.06); o.stop(now+(i+1)*0.06);
+                });
+                return;
+            }
+            if (type === 'gameover') { osc.type='sawtooth'; osc.frequency.setValueAtTime(100, now); osc.frequency.linearRampToValueAtTime(30, now+1.2); gain.gain.setValueAtTime(0.1, now); osc.start(); osc.stop(now+1.2); }
+            osc.connect(gain); gain.connect(audioCtx.destination);
+        }
+
+        async function getAiFortune() {
+            document.getElementById('ai-fortune').innerText = "AI EVALUATING PERFORMANCE...";
+            try {
+                const prompt = `テトリス終了。${score}点、レベル${level}。昭和のゲーム師匠として短く評価し運勢を占って。カタカナ多め、2行以内。`;
+                const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], systemInstruction: { parts: [{ text: "昭和レトロな師匠。" }] } })
+                });
+                const data = await res.json();
+                document.getElementById('ai-fortune').innerText = data.candidates[0].content.parts[0].text;
+            } catch(e) { document.getElementById('ai-fortune').innerText = "マタ シマッタナ！ ツギハ ガンバレヨ！"; }
+        }
+
+        function createPiece(type) {
+            const colorId = Object.keys(SHAPES).indexOf(type) + 1;
+            return { matrix: SHAPES[type].map(row => row.map(v => v ? colorId : 0)), type };
+        }
+
+        function collide(arena, player, offset = {x: 0, y: 0}) {
+            const [m, o] = [player.matrix, player.pos];
+            if(!m) return false;
+            for (let y = 0; y < m.length; ++y) {
+                for (let x = 0; x < m[y].length; ++x) {
+                    if (m[y][x] !== 0 && (arena[y + o.y + offset.y] && arena[y + o.y + offset.y][x + o.x + offset.x]) !== 0) return true;
+                }
+            }
+            return false;
+        }
+
+        function resetPlayer() {
+            const pieces = 'ILJOTSZ';
+            const piece = player.next || createPiece(pieces[Math.random() * 7 | 0]);
+            player.matrix = piece.matrix; player.type = piece.type;
+            player.next = createPiece(pieces[Math.random() * 7 | 0]);
+            player.pos = { y: 0, x: (arena[0].length / 2 | 0) - (player.matrix[0].length / 2 | 0) };
+            player.canHold = true;
+            if (collide(arena, player)) {
+                gameState = 'GAMEOVER'; bgm.pause(); playSound('gameover');
+                document.getElementById('overlay').classList.remove('hidden');
+                document.getElementById('start-screen').classList.add('hidden');
+                document.getElementById('gameover-screen').classList.remove('hidden');
+                getAiFortune();
+            }
+            drawSide();
+        }
+
+        function sweep() {
+            let lines = 0;
+            outer: for (let y = arena.length - 1; y > 0; --y) {
+                if (arena[y].every(v => v !== 0)) {
+                    arena.splice(y, 1); arena.unshift(Array(10).fill(0));
+                    ++y; lines++;
+                }
+            }
+            if (lines > 0) {
+                score += [0, 100, 300, 500, 800][lines] * level;
+                level = Math.floor(score / 1000) + 1;
+                playSound('clear'); updateHUD();
+            }
+        }
+
+        function updateHUD() {
+            document.getElementById('score').innerText = score;
+            document.getElementById('level').innerText = level;
+            document.getElementById('high-score').innerText = Math.max(score, highScore);
+        }
+
+        function drawMatrix(ctx, matrix, offset, size, isGhost = false) {
+            matrix.forEach((row, y) => {
+                row.forEach((value, x) => {
+                    if (value !== 0) {
+                        ctx.fillStyle = isGhost ? 'rgba(255,255,255,0.06)' : COLORS[value];
+                        ctx.fillRect((x + offset.x) * size, (y + offset.y) * size, size - 1, size - 1);
+                    }
+                });
+            });
+        }
+
+        function drawSide() {
+            const drawTo = (c, m) => {
+                const ctx = c.getContext('2d');
+                ctx.fillStyle = '#111'; ctx.fillRect(0,0,80,80);
+                if(m) drawMatrix(ctx, m, {x:0.5, y:0.5}, 16);
+            };
+            drawTo(nextCanvas, player.next?.matrix);
+            drawTo(holdCanvas, player.hold?.matrix);
+        }
+
+        function draw() {
+            context.fillStyle = '#050505';
+            context.fillRect(0, 0, canvas.width, canvas.height);
+            drawMatrix(context, arena, {x: 0, y: 0}, GRID);
+            if(player.matrix) {
+                const ghost = { ...player, pos: { ...player.pos } };
+                while (!collide(arena, ghost, {x: 0, y: 1})) ghost.pos.y++;
+                drawMatrix(context, ghost.matrix, ghost.pos, GRID, true);
+                drawMatrix(context, player.matrix, player.pos, GRID);
+            }
+        }
+
+        function update(time = 0) {
+            if (gameState !== 'PLAYING') return;
+            const dt = time - lastTime; lastTime = time;
+            dropCounter += dt;
+            if (dropCounter > Math.max(80, 1000 - (level - 1) * 110)) {
+                player.pos.y++;
+                if (collide(arena, player)) {
+                    player.pos.y--;
+                    player.matrix.forEach((row, y) => row.forEach((v, x) => { if(v) arena[y+player.pos.y][x+player.pos.x]=v; }));
+                    resetPlayer(); sweep();
+                }
+                dropCounter = 0;
+            }
+            draw();
+            requestAnimationFrame(update);
+        }
+
+        const handleMove = (d) => { if(gameState==='PLAYING'){ player.pos.x+=d; if(collide(arena, player)) player.pos.x-=d; else playSound('move'); draw(); }};
+        const handleRotate = () => {
+            if(gameState==='PLAYING'){
+                const m = player.matrix;
+                for(let y=0; y<m.length; ++y) for(let x=0; x<y; ++x) [m[x][y], m[y][x]] = [m[y][x], m[x][y]];
+                m.forEach(r => r.reverse());
+                if(collide(arena, player)) { m.forEach(r => r.reverse()); for(let y=0; y<m.length; ++y) for(let x=0; x<y; ++x) [m[x][y], m[y][x]] = [m[y][x], m[x][y]]; }
+                else playSound('rotate');
+                draw();
+            }
+        };
+        const handleDrop = () => { if(gameState==='PLAYING') { player.pos.y++; if(collide(arena, player)) player.pos.y--; draw(); }};
+        const handleHardDrop = () => { if(gameState==='PLAYING'){ while(!collide(arena, player, {x:0, y:1})) player.pos.y++; dropCounter=10000; draw(); }};
+        const handleHold = () => {
+            if(gameState==='PLAYING' && player.canHold){
+                const cur = player.type;
+                if(!player.hold) { player.hold = createPiece(cur); resetPlayer(); }
+                else { const h = player.hold.type; player.hold = createPiece(cur); const p = createPiece(h); player.matrix = p.matrix; player.type = p.type; player.pos = {y:0, x:(arena[0].length/2|0)-(player.matrix[0].length/2|0)}; }
+                player.canHold = false; playSound('rotate'); drawSide(); draw();
+            }
+        };
+
+        function startGame() {
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            arena = Array.from({length: 20}, () => Array(10).fill(0));
+            score = 0; level = 1; gameState = 'PLAYING';
+            document.getElementById('overlay').classList.add('hidden');
+            resetPlayer(); updateHUD();
+            if(bgm.readyState >= 2) { bgm.currentTime = 0; bgm.play().catch(()=>{}); }
+            lastTime = performance.now();
+            requestAnimationFrame(update);
+        }
+
+        document.addEventListener('keydown', e => {
+            if (e.keyCode === 37) handleMove(-1); if (e.keyCode === 39) handleMove(1);
+            if (e.keyCode === 40) handleDrop(); if (e.keyCode === 38) handleRotate();
+            if (e.keyCode === 32) handleHardDrop(); if (e.keyCode === 67) handleHold();
+        });
+        
+        document.getElementById('high-score').innerText = highScore;
+    </script>
+</body>
+</html>
